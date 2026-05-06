@@ -1,0 +1,51 @@
+name: Daily Monday.com Automation (v2)
+
+on:
+  schedule:
+    # 09:00 UTC = 5am EDT / 4am EST. GitHub Actions cron is UTC, so this drifts
+    # ±1 hour with DST. Adjust if you want strict 5am ET year-round.
+    - cron: "0 9 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run (log writes, do not call Monday for create_update / create_item)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: scripts/requirements.txt
+
+      - run: pip install -r scripts/requirements.txt
+
+      - name: Run automation
+        run: python scripts/monday_automation.py
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MONDAY_API_TOKEN: ${{ secrets.MONDAY_API_TOKEN }}
+          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
+
+      - name: Commit state file if changed
+        if: success()
+        run: |
+          if [ -n "$(git status --porcelain scripts/.automation_state.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add scripts/.automation_state.json
+            git commit -m "Update automation state [skip ci]"
+            git push
+          else
+            echo "No state-file changes to commit."
+          fi
